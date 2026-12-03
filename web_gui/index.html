@@ -1,0 +1,1037 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>STM32 FE_Read_Manager Control Suite</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font & JetBrains Mono for Serial/Telemetry -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Tone.js for Local Audio Preview of MIDI Events -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        slate: {
+                            850: '#161e2e',
+                            900: '#0f172a',
+                            950: '#090d16',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-slate-950 text-slate-200 font-sans antialiased min-h-screen flex flex-col selection:bg-indigo-500 selection:text-white">
+
+    <!-- Toast Notification Banner (Replaces alert()) -->
+    <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Top Navigation & Connection Bar -->
+    <header class="bg-slate-900 border-b border-slate-800 sticky top-0 z-30 shadow-lg">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-4">
+            <!-- Brand & Board Info -->
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shadow-md shadow-indigo-500/20">
+                    <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"></path>
+                    </svg>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <h1 class="text-lg font-bold tracking-tight text-white">FE_Read_Manager</h1>
+                        <span id="fw-badge" class="px-2 py-0.5 text-xs font-mono font-medium rounded-full bg-slate-800 text-slate-400 border border-slate-700">DISCONNECTED</span>
+                    </div>
+                    <p id="board-specs" class="text-xs text-slate-400 font-mono">115200 Baud • Web Serial Bridge</p>
+                </div>
+            </div>
+
+            <!-- Connection & Global Stream Controls -->
+            <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+                <!-- Audio Synth Preview Toggle -->
+                <button id="btn-audio" onclick="toggleAudioEngine()" class="px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition flex items-center gap-1.5" title="Enable local browser synth for MIDI Mode (M)">
+                    <span id="audio-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+                    <span>Browser Synth: OFF</span>
+                </button>
+
+                <!-- Simulator Toggle -->
+                <button id="btn-sim" onclick="toggleSimulator()" class="px-3 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 transition flex items-center gap-1.5">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    <span id="sim-label">Simulate STM32</span>
+                </button>
+
+                <!-- Stream Toggle (S 1 / S 0) -->
+                <button id="btn-stream" onclick="toggleStream()" disabled class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed transition flex items-center gap-1.5">
+                    <span id="stream-indicator" class="w-2 h-2 rounded-full bg-slate-600"></span>
+                    <span id="stream-label">Stream: OFF</span>
+                </button>
+
+                <!-- Connect Web Serial (C 1 / C 0) -->
+                <button id="btn-connect" onclick="toggleSerialConnection()" class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/25 transition flex items-center gap-2">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                    <span id="connect-label">Connect USB Serial</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Dashboard Grid -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- LEFT COLUMN: Live Matrix Visualizer & Looper (7 cols on lg) -->
+        <div class="lg:col-span-7 flex flex-col gap-6">
+
+            <!-- Output Mode & Interval Quick Bar -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
+                <div>
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-400 block mb-1.5">Output Mode (<code class="text-indigo-400">M &lt;mode&gt;</code>)</span>
+                    <div class="inline-flex rounded-xl bg-slate-950 p-1 border border-slate-800">
+                        <button onclick="setOutputMode('G')" data-mode="G" class="mode-btn px-3 py-1.5 rounded-lg text-xs font-medium transition text-slate-400 hover:text-white">G: Group</button>
+                        <button onclick="setOutputMode('I')" data-mode="I" class="mode-btn px-3 py-1.5 rounded-lg text-xs font-medium transition bg-indigo-600 text-white shadow">I: Index</button>
+                        <button onclick="setOutputMode('E')" data-mode="E" class="mode-btn px-3 py-1.5 rounded-lg text-xs font-medium transition text-slate-400 hover:text-white">E: Event</button>
+                        <button onclick="setOutputMode('M')" data-mode="M" class="mode-btn px-3 py-1.5 rounded-lg text-xs font-medium transition text-slate-400 hover:text-white">M: MIDI Map</button>
+                    </div>
+                </div>
+
+                <!-- Report Interval (T <ms>) -->
+                <div class="flex items-end gap-2">
+                    <div>
+                        <label for="input-interval" class="text-xs font-semibold uppercase tracking-wider text-slate-400 block mb-1.5">Interval (<code class="text-indigo-400">T</code> ms)</label>
+                        <input id="input-interval" type="number" min="1" max="5000" value="10" class="w-24 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <button onclick="sendInterval()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition">Apply</button>
+                </div>
+            </div>
+
+            <!-- Live Sensor Matrix / Signal Grid -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <div>
+                        <h2 class="text-base font-semibold text-white flex items-center gap-2">
+                            <span>Live Sensor Matrix</span>
+                            <span id="matrix-dim-badge" class="text-xs font-mono px-2 py-0.5 rounded bg-slate-800 text-cyan-400 border border-slate-700">5×5 (25 Signals)</span>
+                        </h2>
+                        <p class="text-xs text-slate-400 mt-0.5">Click any cell to configure its MIDI Note, Channel, &amp; Threshold (<code class="text-slate-300">I S</code>)</p>
+                    </div>
+                    <div class="flex items-center gap-3 text-xs font-mono text-slate-400">
+                        <span>Heartbeat: <strong id="heartbeat-val" class="text-emerald-400">--</strong></span>
+                        <span>PitchBend: <strong id="pitchbend-val" class="text-indigo-400">0</strong></span>
+                    </div>
+                </div>
+
+                <!-- Dynamic Grid Container -->
+                <div id="sensor-grid" class="grid grid-cols-5 gap-2.5">
+                    <!-- Populated dynamically by JS -->
+                </div>
+            </div>
+
+            <!-- Individual Sensor Editor (Command: I S <id> <chan> <note> <thresh>) -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-sm font-semibold text-white flex items-center gap-2">
+                        <span>Selected Sensor Configuration</span>
+                        <span id="selected-sensor-badge" class="px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 font-mono text-xs border border-indigo-500/30">Sensor #0</span>
+                    </h3>
+                    <span class="text-xs font-mono text-slate-500">CMD: I S &lt;id&gt; &lt;ch&gt; &lt;note&gt; &lt;thr&gt;</span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">MIDI Channel (1-16)</label>
+                        <input id="cfg-sensor-chan" type="number" min="1" max="16" value="1" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-indigo-500 focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Base Note (0-127)</label>
+                        <div class="flex items-center gap-1.5">
+                            <input id="cfg-sensor-note" type="number" min="0" max="127" value="36" oninput="updateNoteLabel()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-indigo-500 focus:outline-none">
+                            <span id="note-name-preview" class="text-xs font-mono text-cyan-400 w-10 text-center">C2</span>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Trigger Threshold</label>
+                        <input id="cfg-sensor-thresh" type="number" min="1" max="1023" value="80" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-indigo-500 focus:outline-none">
+                    </div>
+                    <button onclick="applySensorConfig()" class="w-full py-2 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition shadow-sm">
+                        Update Sensor
+                    </button>
+                </div>
+            </div>
+
+            <!-- Hardware Looper & MIDI Event Feed -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+                    <div>
+                        <h3 class="text-sm font-semibold text-white">STM32 Hardware Looper</h3>
+                        <p class="text-xs text-slate-400">Record &amp; playback sequence buffer in Mode <code class="text-indigo-400">M</code> (<code class="text-slate-300">R 0/1</code> &amp; <code class="text-slate-300">P 0/1</code>)</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button id="btn-looper-rec" onclick="toggleLooperRec()" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-950 text-rose-400 border border-rose-500/30 transition flex items-center gap-1.5">
+                            <span id="rec-dot" class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+                            <span id="rec-label">REC (R 1)</span>
+                        </button>
+                        <button id="btn-looper-play" onclick="toggleLooperPlay()" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-emerald-950 text-emerald-400 border border-emerald-500/30 transition flex items-center gap-1.5">
+                            <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"></path></svg>
+                            <span id="play-label">PLAY (P 1)</span>
+                        </button>
+                        <span id="looper-notes-count" class="text-xs font-mono px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">Notes: 0</span>
+                    </div>
+                </div>
+
+                <!-- Recent MIDI / Trigger Events Strip -->
+                <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                    <div class="flex items-center justify-between text-[11px] font-mono text-slate-500 mb-2">
+                        <span>RECENT EVENTS / MIDI ACTIVITY</span>
+                        <button onclick="clearEventStrip()" class="hover:text-slate-300">Clear</button>
+                    </div>
+                    <div id="event-strip" class="flex flex-wrap gap-1.5 min-h-[28px] items-center">
+                        <span class="text-xs text-slate-600 italic">Waiting for sensor triggers...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- RIGHT COLUMN: Hardware Pinout, DSP/Mapping & Serial Terminal (5 cols on lg) -->
+        <div class="lg:col-span-5 flex flex-col gap-6">
+
+            <!-- Hardware Pin Acquisition Config (Command: F) -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-sm font-semibold text-white">Pin &amp; Acquisition Setup (<code class="text-indigo-400">F</code>)</h3>
+                    <button onclick="sendCommand('B')" class="text-xs text-cyan-400 hover:text-cyan-300 font-mono underline">Query Specs (B)</button>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 mb-3">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Acquisition Mode</label>
+                        <select id="cfg-acq-mode" onchange="togglePinModeFields()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none">
+                            <option value="M" selected>M: Matrix (Read × Feed)</option>
+                            <option value="D">D: Direct (Read Pins Only)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Signal Read Type</label>
+                        <select id="cfg-read-type" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:border-indigo-500 focus:outline-none">
+                            <option value="A" selected>A: Analog (ADC)</option>
+                            <option value="D">D: Digital (PULLUP)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="space-y-3 mb-4">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Read Pins (comma-separated, max 8)</label>
+                        <input id="cfg-read-pins" type="text" value="0, 1, 2, 3, 4" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-indigo-500 focus:outline-none">
+                    </div>
+                    <div id="feed-pins-wrapper">
+                        <label class="block text-xs text-slate-400 mb-1">Feed Pins (comma-separated, max 12)</label>
+                        <input id="cfg-feed-pins" type="text" value="2, 3, 4, 5, 6" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-indigo-500 focus:outline-none">
+                    </div>
+                </div>
+
+                <button onclick="applyPinConfig()" class="w-full py-2 px-4 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white transition">
+                    Send Pin Configuration (F 0 ...)
+                </button>
+            </div>
+
+            <!-- DSP, Event & Mapping Parameters (Command: P 0 ...) -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
+                <div class="flex items-center justify-between mb-3">
+                    <h3 class="text-sm font-semibold text-white">DSP &amp; Expressive Mapping (<code class="text-indigo-400">P 0</code>)</h3>
+                    <span class="text-xs font-mono text-slate-500">Group 0</span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 mb-3">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">ADC Resolution (DSP[2])</label>
+                        <select id="cfg-dsp-bits" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-indigo-500 focus:outline-none">
+                            <option value="8">8-bit (0 - 255)</option>
+                            <option value="10" selected>10-bit (0 - 1023)</option>
+                            <option value="12">12-bit (0 - 4095)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">PitchBend Thresh (Evt[3])</label>
+                        <input id="cfg-sustain-thresh" type="number" min="0" max="1023" value="250" title="0 disables continuous Pitch Bend" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-indigo-500 focus:outline-none">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3 mb-4">
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">DSP Type / SubType</label>
+                        <div class="flex gap-2">
+                            <input id="cfg-dsp-type" type="text" maxlength="1" value="R" class="w-1/2 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-center uppercase text-white">
+                            <input id="cfg-dsp-sub" type="text" maxlength="1" value="F" class="w-1/2 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-center uppercase text-white">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs text-slate-400 mb-1">Event Type / SubType</label>
+                        <div class="flex gap-2">
+                            <input id="cfg-evt-type" type="text" maxlength="1" value="T" class="w-1/2 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-center uppercase text-white">
+                            <input id="cfg-evt-sub" type="text" maxlength="1" value="L" class="w-1/2 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-center uppercase text-white">
+                        </div>
+                    </div>
+                </div>
+
+                <button onclick="applyDspMappingConfig()" class="w-full py-2 px-4 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white transition">
+                    Push DSP &amp; Mapping (P 0 ...)
+                </button>
+            </div>
+
+            <!-- Serial Console & Protocol Monitor -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm flex-1 flex flex-col min-h-[280px]">
+                <div class="flex items-center justify-between mb-2.5">
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-sm font-semibold text-white">Serial Monitor</h3>
+                        <label class="inline-flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer select-none">
+                            <input id="chk-log-stream" type="checkbox" class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
+                            <span>Log high-speed data</span>
+                        </label>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button onclick="sendCommand('H')" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-slate-300">Help (H)</button>
+                        <button onclick="clearConsole()" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-slate-300">Clear</button>
+                    </div>
+                </div>
+
+                <!-- Terminal Output -->
+                <div id="serial-console" class="flex-1 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs overflow-y-auto max-h-56 space-y-1 text-slate-300">
+                    <div class="text-slate-500">// Ready. Click "Connect USB Serial" (Chrome/Edge) or "Simulate STM32".</div>
+                </div>
+
+                <!-- Manual Raw Command Input -->
+                <form onsubmit="handleManualCommand(event)" class="mt-3 flex gap-2">
+                    <input id="manual-cmd-input" type="text" placeholder="Raw cmd (e.g. I S 0 1 60 100)..." class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:border-indigo-500 focus:outline-none">
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition">Send</button>
+                </form>
+            </div>
+
+        </div>
+    </main>
+
+    <script>
+        // =========================================================================
+        // APPLICATION STATE
+        // =========================================================================
+        const state = {
+            port: null,
+            reader: null,
+            writer: null,
+            isConnected: false,
+            isSimulating: false,
+            simTimer: null,
+            isStreaming: false,
+            outMode: 'I',           // 'G', 'I', 'E', 'M'
+            acqMode: 'M',           // 'M' or 'D'
+            readCount: 5,
+            feedCount: 5,
+            signalCount: 25,
+            outputMax: 1023,
+            selectedSensor: 0,
+            isRecording: false,
+            isPlaying: false,
+            audioEnabled: false,
+            synth: null,
+            sensors: Array.from({ length: 96 }, (_, i) => ({
+                id: i,
+                val: 0,
+                midiChannel: 1,
+                baseNote: 36 + (i % 24),
+                threshold: 80,
+                triggered: false
+            }))
+        };
+
+        const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+        window.addEventListener('DOMContentLoaded', () => {
+            renderSensorGrid();
+            selectSensor(0);
+        });
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = {
+                info: 'bg-slate-800 border-slate-700 text-slate-200',
+                success: 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200',
+                warn: 'bg-amber-950/90 border-amber-500/40 text-amber-200',
+                error: 'bg-rose-950/90 border-rose-500/40 text-rose-200'
+            };
+            toast.className = `px-4 py-2.5 rounded-xl border text-xs font-medium shadow-xl backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        async function toggleSerialConnection() {
+            if (state.isSimulating) {
+                stopSimulator();
+            }
+
+            if (state.isConnected) {
+                await disconnectSerial();
+            } else {
+                await connectSerial();
+            }
+        }
+
+        async function connectSerial() {
+            if (!('serial' in navigator)) {
+                showToast('Web Serial API is not supported in this browser. Use Chrome/Edge or Simulator mode.', 'error');
+                logConsole('ERROR: navigator.serial unavailable. Serve via localhost or HTTPS in Chrome/Edge.', 'text-rose-400');
+                return;
+            }
+
+            try {
+                state.port = await navigator.serial.requestPort();
+                await state.port.open({ baudRate: 115200 });
+
+                const textEncoder = new TextEncoderStream();
+                textEncoder.readable.pipeTo(state.port.writable);
+                state.writer = textEncoder.writable.getWriter();
+
+                state.isConnected = true;
+                updateConnectionUI(true);
+                readSerialLoop();
+
+                await sendCommand('C 1');
+                setTimeout(() => sendCommand('B'), 150);
+                showToast('Connected to STM32 via USB Serial', 'success');
+            } catch (err) {
+                logConsole(`Connection failed: ${err.message}`, 'text-rose-400');
+                showToast('Failed to open Serial Port', 'error');
+            }
+        }
+
+        async function disconnectSerial() {
+            try {
+                if (state.isStreaming) {
+                    await sendCommand('S 0');
+                }
+                await sendCommand('C 0');
+            } catch (_) {}
+
+            state.isConnected = false;
+            state.isStreaming = false;
+
+            if (state.reader) {
+                try { await state.reader.cancel(); } catch (_) {}
+                state.reader = null;
+            }
+            if (state.writer) {
+                try { await state.writer.close(); } catch (_) {}
+                state.writer = null;
+            }
+            if (state.port) {
+                try { await state.port.close(); } catch (_) {}
+                state.port = null;
+            }
+
+            updateConnectionUI(false);
+            showToast('Disconnected from Serial Port', 'info');
+        }
+
+        async function readSerialLoop() {
+            const textDecoder = new TextDecoderStream();
+            state.port.readable.pipeTo(textDecoder.writable);
+            state.reader = textDecoder.readable.getReader();
+
+            let buffer = '';
+            try {
+                while (state.isConnected) {
+                    const { value, done } = await state.reader.read();
+                    if (done) break;
+                    if (value) {
+                        buffer += value;
+                        const lines = buffer.split(/\r?\n/);
+                        buffer = lines.pop();
+                        for (const line of lines) {
+                            if (line.trim().length > 0) {
+                                parseIncomingLine(line.trim());
+                            }
+                        }
+                    }
+                }
+            } catch (err) {
+                if (state.isConnected) {
+                    logConsole(`Read error: ${err.message}`, 'text-rose-400');
+                }
+            }
+        }
+
+        async function sendCommand(cmd) {
+            const cleanCmd = cmd.trim();
+            if (!cleanCmd) return;
+
+            logConsole(`> ${cleanCmd}`, 'text-cyan-400');
+
+            if (state.isSimulating) {
+                simulateFirmwareResponse(cleanCmd);
+                return;
+            }
+
+            if (!state.isConnected || !state.writer) {
+                showToast('Not connected to STM32', 'warn');
+                return;
+            }
+
+            try {
+                await state.writer.write(cleanCmd + '\n');
+            } catch (err) {
+                logConsole(`TX Error: ${err.message}`, 'text-rose-400');
+            }
+        }
+
+        function parseIncomingLine(line) {
+            const logHighSpeed = document.getElementById('chk-log-stream').checked;
+            const isDataLine = line.startsWith('G ') || line.startsWith('I ') || line.startsWith('E ') || line.startsWith('M ');
+
+            if (!isDataLine || logHighSpeed) {
+                logConsole(line, line.startsWith('ACK') ? 'text-emerald-400' : 'text-slate-300');
+            }
+
+            const tokens = line.split(/\s+/);
+            const prefix = tokens[0];
+
+            if (prefix === 'ACK') {
+                const cmdType = tokens[1];
+                if (cmdType === 'C' && tokens[2] === '1') {
+                    const boardName = tokens[3] || 'STM32';
+                    const fwVer = tokens[5] || '';
+                    document.getElementById('fw-badge').textContent = `${boardName} ${fwVer}`;
+                    document.getElementById('fw-badge').className = 'px-2 py-0.5 text-xs font-mono font-medium rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+                } else if (cmdType === 'B') {
+                    document.getElementById('board-specs').textContent = line.replace('ACK B ', '');
+                } else if (cmdType === 'S') {
+                    state.isStreaming = (tokens[2] === '1');
+                    updateStreamUI();
+                } else if (cmdType === 'M' && tokens[2] === 'OutMode') {
+                    state.outMode = tokens[3];
+                    updateModeButtonsUI();
+                } else if (cmdType === 'P' && tokens[2] === 'PLAY') {
+                    state.isPlaying = (tokens[3] === '1');
+                    updateLooperUI();
+                } else if (cmdType === 'R') {
+                    if (tokens[2] === '1') {
+                        state.isRecording = true;
+                    } else {
+                        state.isRecording = false;
+                        const count = tokens[5] || '0';
+                        document.getElementById('looper-notes-count').textContent = `Notes: ${count}`;
+                    }
+                    updateLooperUI();
+                }
+                return;
+            }
+
+            if (prefix === 'T') {
+                document.getElementById('heartbeat-val').textContent = `${tokens[1]} ms`;
+                return;
+            }
+
+            if (prefix === 'STATE') {
+                const modeChar = tokens[1];
+                const acqChar = tokens[2];
+                const rNb = parseInt(tokens[3], 10) || 4;
+                const fNb = parseInt(tokens[4], 10) || 0;
+                const bits = parseInt(tokens[5], 10) || 10;
+                const intervalMs = parseInt(tokens[6], 10) || 10;
+
+                if (['G', 'I', 'E', 'M'].includes(modeChar)) {
+                    state.outMode = modeChar;
+                    updateModeButtonsUI();
+                }
+
+                state.acqMode = (acqChar === 'M') ? 'M' : 'D';
+                state.readCount = rNb;
+                state.feedCount = fNb;
+                state.signalCount = (state.acqMode === 'M') ? (rNb * fNb) : rNb;
+                state.outputMax = (1 << bits) - 1;
+
+                const bitsSelect = document.getElementById('cfg-dsp-bits');
+                if (bitsSelect) bitsSelect.value = String(bits);
+
+                const intervalInput = document.getElementById('input-interval');
+                if (intervalInput) intervalInput.value = String(intervalMs);
+
+                renderSensorGrid();
+                return;
+            }
+            
+            if (prefix === 'G') {
+                for (let i = 2; i < tokens.length; i++) {
+                    const sigIdx = i - 2;
+                    if (sigIdx < state.signalCount) {
+                        const val = parseInt(tokens[i], 10) || 0;
+                        updateSensorCell(sigIdx, val, val >= state.sensors[sigIdx].threshold);
+                    }
+                }
+                return;
+            }
+
+            if (prefix === 'I') {
+                const sigIdx = parseInt(tokens[2], 10);
+                const val = parseInt(tokens[3], 10) || 0;
+                if (!isNaN(sigIdx) && sigIdx < state.signalCount) {
+                    updateSensorCell(sigIdx, val, val > 0);
+                }
+                return;
+            }
+
+            if (prefix === 'E') {
+                const sigIdx = parseInt(tokens[2], 10);
+                const evtType = tokens[3];
+                const val = parseInt(tokens[4], 10) || 0;
+                if (!isNaN(sigIdx) && sigIdx < state.signalCount) {
+                    const isTrig = (evtType === 'TRIGGER');
+                    updateSensorCell(sigIdx, val, isTrig);
+                    pushEventBadge(`S#${sigIdx} ${evtType} (${val})`, isTrig ? 'indigo' : 'slate');
+                }
+                return;
+            }
+
+            if (prefix === 'M') {
+                const sigIdx = parseInt(tokens[2], 10);
+                const chan = parseInt(tokens[4], 10) + 1;
+                const midiType = tokens[5];
+                const p1 = parseInt(tokens[6], 10) || 0;
+                const p2 = parseInt(tokens[7], 10) || 0;
+
+                if (midiType === 'NOTE_ON') {
+                    updateSensorCell(sigIdx, Math.round((p2 / 127) * state.outputMax), true);
+                    pushEventBadge(`CH${chan} NOTE_ON ${midiToName(p1)} (${p1}) v:${p2}`, 'emerald');
+                    triggerBrowserSynth('on', p1, p2);
+                } else if (midiType === 'NOTE_OFF') {
+                    updateSensorCell(sigIdx, 0, false);
+                    pushEventBadge(`CH${chan} NOTE_OFF ${midiToName(p1)}`, 'slate');
+                    triggerBrowserSynth('off', p1, 0);
+                } else if (midiType === 'PITCH_BEND') {
+                    document.getElementById('pitchbend-val').textContent = p1;
+                }
+            }
+        }
+
+        function toggleStream() {
+            const next = state.isStreaming ? 0 : 1;
+            sendCommand(`S ${next}`);
+        }
+
+        function setOutputMode(mode) {
+            state.outMode = mode;
+            updateModeButtonsUI();
+            sendCommand(`M ${mode}`);
+        }
+
+        function sendInterval() {
+            const val = parseInt(document.getElementById('input-interval').value, 10) || 10;
+            sendCommand(`T ${val}`);
+        }
+
+        function applySensorConfig() {
+            const id = state.selectedSensor;
+            const chan = parseInt(document.getElementById('cfg-sensor-chan').value, 10) || 1;
+            const note = parseInt(document.getElementById('cfg-sensor-note').value, 10) || 60;
+            const thresh = parseInt(document.getElementById('cfg-sensor-thresh').value, 10) || 80;
+
+            state.sensors[id].midiChannel = chan;
+            state.sensors[id].baseNote = note;
+            state.sensors[id].threshold = thresh;
+
+            renderSensorGrid();
+            sendCommand(`I S ${id} ${chan} ${note} ${thresh}`);
+            showToast(`Sensor #${id} updated`, 'success');
+        }
+
+        function toggleLooperRec() {
+            const next = state.isRecording ? 0 : 1;
+            sendCommand(`R ${next}`);
+        }
+
+        function toggleLooperPlay() {
+            const next = state.isPlaying ? 0 : 1;
+            sendCommand(`P ${next}`);
+        }
+
+        function applyPinConfig() {
+            const acqMode = document.getElementById('cfg-acq-mode').value;
+            const readType = document.getElementById('cfg-read-type').value;
+            const readPins = document.getElementById('cfg-read-pins').value
+                .split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n)).slice(0, 8);
+
+            if (readPins.length === 0) {
+                showToast('Specify at least 1 Read Pin', 'error');
+                return;
+            }
+
+            if (acqMode === 'D') {
+                state.acqMode = 'D';
+                state.readCount = readPins.length;
+                state.feedCount = 0;
+                state.signalCount = readPins.length;
+                renderSensorGrid();
+                sendCommand(`F 0 D ${readType} ${readPins.length} ${readPins.join(' ')}`);
+            } else {
+                const feedPins = document.getElementById('cfg-feed-pins').value
+                    .split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n)).slice(0, 12);
+                if (feedPins.length === 0) {
+                    showToast('Specify at least 1 Feed Pin for Matrix mode', 'error');
+                    return;
+                }
+                state.acqMode = 'M';
+                state.readCount = readPins.length;
+                state.feedCount = feedPins.length;
+                state.signalCount = readPins.length * feedPins.length;
+                renderSensorGrid();
+                sendCommand(`F 0 M ${readType} ${readPins.length} ${readPins.join(' ')} ${feedPins.length} ${feedPins.join(' ')}`);
+            }
+        }
+
+        function applyDspMappingConfig() {
+            const mode = state.outMode;
+            const dspType = (document.getElementById('cfg-dsp-type').value || 'R').toUpperCase();
+            const dspSub = (document.getElementById('cfg-dsp-sub').value || 'F').toUpperCase();
+            const bits = parseInt(document.getElementById('cfg-dsp-bits').value, 10) || 10;
+            state.outputMax = (1 << bits) - 1;
+
+            const evtType = (document.getElementById('cfg-evt-type').value || 'T').toUpperCase();
+            const evtSub = (document.getElementById('cfg-evt-sub').value || 'L').toUpperCase();
+            const sustainThresh = parseInt(document.getElementById('cfg-sustain-thresh').value, 10) || 0;
+
+            const cmd = `P 0 ${mode} ${dspType} ${dspSub} 80 75 ${bits} 0 ${evtType} ${evtSub} 2 30 127 ${sustainThresh} M R F 60 127 1 0`;
+            sendCommand(cmd);
+        }
+
+        function handleManualCommand(e) {
+            e.preventDefault();
+            const input = document.getElementById('manual-cmd-input');
+            if (input.value.trim()) {
+                sendCommand(input.value.trim());
+                input.value = '';
+            }
+        }
+
+        function renderSensorGrid() {
+            const grid = document.getElementById('sensor-grid');
+            const badge = document.getElementById('matrix-dim-badge');
+
+            if (state.acqMode === 'M') {
+                grid.style.gridTemplateColumns = `repeat(${Math.min(state.feedCount, 8)}, minmax(0, 1fr))`;
+                badge.textContent = `${state.readCount}×${state.feedCount} (${state.signalCount} Signals)`;
+            } else {
+                grid.style.gridTemplateColumns = `repeat(${Math.min(state.readCount, 8)}, minmax(0, 1fr))`;
+                badge.textContent = `Direct (${state.signalCount} Signals)`;
+            }
+
+            grid.innerHTML = '';
+            for (let i = 0; i < state.signalCount; i++) {
+                const s = state.sensors[i];
+                const isSelected = (i === state.selectedSensor);
+                const cell = document.createElement('button');
+                cell.id = `sensor-cell-${i}`;
+                cell.type = 'button';
+                cell.onclick = () => selectSensor(i);
+                cell.className = `relative overflow-hidden rounded-xl p-2.5 text-left border transition-all duration-100 select-none ${
+                    isSelected
+                        ? 'bg-slate-800 border-indigo-500 ring-2 ring-indigo-500/30'
+                        : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                }`;
+
+                cell.innerHTML = `
+                    <div id="sensor-bar-${i}" class="absolute bottom-0 left-0 right-0 bg-indigo-500/25 transition-all duration-75 pointer-events-none" style="height: 0%"></div>
+                    <div class="relative z-10 flex items-center justify-between text-[10px] font-mono text-slate-400">
+                        <span>#${i}</span>
+                        <span class="text-cyan-400">${midiToName(s.baseNote)}</span>
+                    </div>
+                    <div id="sensor-val-${i}" class="relative z-10 text-sm font-mono font-semibold text-white mt-1">0</div>
+                    <div class="relative z-10 text-[10px] font-mono text-slate-500 mt-0.5">Thr:${s.threshold}</div>
+                `;
+                grid.appendChild(cell);
+            }
+        }
+
+        function updateSensorCell(idx, val, isActive) {
+            const s = state.sensors[idx];
+            if (!s) return;
+            s.val = val;
+            s.triggered = isActive;
+
+            const valEl = document.getElementById(`sensor-val-${idx}`);
+            const barEl = document.getElementById(`sensor-bar-${idx}`);
+            const cellEl = document.getElementById(`sensor-cell-${idx}`);
+            if (!valEl || !barEl || !cellEl) return;
+
+            valEl.textContent = val;
+            const pct = Math.min(100, Math.round((val / state.outputMax) * 100));
+            barEl.style.height = `${pct}%`;
+
+            if (isActive) {
+                barEl.className = 'absolute bottom-0 left-0 right-0 bg-cyan-400/35 transition-all duration-75 pointer-events-none';
+                valEl.className = 'relative z-10 text-sm font-mono font-bold text-cyan-300 mt-1';
+            } else {
+                barEl.className = 'absolute bottom-0 left-0 right-0 bg-indigo-500/20 transition-all duration-75 pointer-events-none';
+                valEl.className = 'relative z-10 text-sm font-mono font-semibold text-white mt-1';
+            }
+        }
+
+        function selectSensor(idx) {
+            state.selectedSensor = idx;
+            const s = state.sensors[idx];
+            document.getElementById('selected-sensor-badge').textContent = `Sensor #${idx}`;
+            document.getElementById('cfg-sensor-chan').value = s.midiChannel;
+            document.getElementById('cfg-sensor-note').value = s.baseNote;
+            document.getElementById('cfg-sensor-thresh').value = s.threshold;
+            updateNoteLabel();
+            renderSensorGrid();
+        }
+
+        function updateNoteLabel() {
+            const noteNum = parseInt(document.getElementById('cfg-sensor-note').value, 10) || 0;
+            document.getElementById('note-name-preview').textContent = midiToName(noteNum);
+        }
+
+        function midiToName(note) {
+            const n = Math.max(0, Math.min(127, note));
+            const octave = Math.floor(n / 12) - 1;
+            return `${NOTE_NAMES[n % 12]}${octave}`;
+        }
+
+        function togglePinModeFields() {
+            const mode = document.getElementById('cfg-acq-mode').value;
+            document.getElementById('feed-pins-wrapper').style.display = (mode === 'M') ? 'block' : 'none';
+        }
+
+        function updateConnectionUI(connected) {
+            const btnConnect = document.getElementById('btn-connect');
+            const lblConnect = document.getElementById('connect-label');
+            const btnStream = document.getElementById('btn-stream');
+
+            if (connected) {
+                btnConnect.className = 'px-4 py-2 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white shadow-md transition flex items-center gap-2';
+                lblConnect.textContent = 'Disconnect';
+                btnStream.disabled = false;
+                btnStream.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1.5';
+            } else {
+                btnConnect.className = 'px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-md shadow-indigo-600/25 transition flex items-center gap-2';
+                lblConnect.textContent = 'Connect USB Serial';
+                btnStream.disabled = true;
+                btnStream.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed transition flex items-center gap-1.5';
+                document.getElementById('fw-badge').textContent = 'DISCONNECTED';
+                document.getElementById('fw-badge').className = 'px-2 py-0.5 text-xs font-mono font-medium rounded-full bg-slate-800 text-slate-400 border border-slate-700';
+                updateStreamUI();
+            }
+        }
+
+        function updateStreamUI() {
+            const ind = document.getElementById('stream-indicator');
+            const lbl = document.getElementById('stream-label');
+            if (state.isStreaming) {
+                ind.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-ping';
+                lbl.textContent = 'Stream: ON';
+            } else {
+                ind.className = 'w-2 h-2 rounded-full bg-slate-600';
+                lbl.textContent = 'Stream: OFF';
+            }
+        }
+
+        function updateModeButtonsUI() {
+            document.querySelectorAll('.mode-btn').forEach(btn => {
+                if (btn.dataset.mode === state.outMode) {
+                    btn.className = 'mode-btn px-3 py-1.5 rounded-lg text-xs font-medium transition bg-indigo-600 text-white shadow';
+                } else {
+                    btn.className = 'mode-btn px-3 py-1.5 rounded-lg text-xs font-medium transition text-slate-400 hover:text-white';
+                }
+            });
+        }
+
+        function updateLooperUI() {
+            const recBtn = document.getElementById('btn-looper-rec');
+            const recLbl = document.getElementById('rec-label');
+            const playBtn = document.getElementById('btn-looper-play');
+            const playLbl = document.getElementById('play-label');
+
+            if (state.isRecording) {
+                recBtn.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold bg-rose-600 text-white shadow-md shadow-rose-600/30 transition flex items-center gap-1.5';
+                recLbl.textContent = 'STOP REC (R 0)';
+            } else {
+                recBtn.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-rose-950 text-rose-400 border border-rose-500/30 transition flex items-center gap-1.5';
+                recLbl.textContent = 'REC (R 1)';
+            }
+
+            if (state.isPlaying) {
+                playBtn.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white shadow-md shadow-emerald-600/30 transition flex items-center gap-1.5';
+                playLbl.textContent = 'STOP PLAY (P 0)';
+            } else {
+                playBtn.className = 'px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-emerald-950 text-emerald-400 border border-emerald-500/30 transition flex items-center gap-1.5';
+                playLbl.textContent = 'PLAY (P 1)';
+            }
+        }
+
+        function pushEventBadge(text, color) {
+            const strip = document.getElementById('event-strip');
+            if (strip.querySelector('.italic')) strip.innerHTML = '';
+
+            const colorMap = {
+                emerald: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+                indigo: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+                slate: 'bg-slate-800 text-slate-400 border-slate-700'
+            };
+
+            const badge = document.createElement('span');
+            badge.className = `px-2 py-0.5 rounded text-[11px] font-mono border ${colorMap[color] || colorMap.slate}`;
+            badge.textContent = text;
+            strip.prepend(badge);
+
+            while (strip.children.length > 10) {
+                strip.lastChild.remove();
+            }
+        }
+
+        function clearEventStrip() {
+            document.getElementById('event-strip').innerHTML = '<span class="text-xs text-slate-600 italic">Waiting for sensor triggers...</span>';
+        }
+
+        function logConsole(msg, colorClass = 'text-slate-300') {
+            const box = document.getElementById('serial-console');
+            const line = document.createElement('div');
+            line.className = colorClass;
+            line.textContent = msg;
+            box.appendChild(line);
+            while (box.children.length > 150) {
+                box.firstChild.remove();
+            }
+            box.scrollTop = box.scrollHeight;
+        }
+
+        function clearConsole() {
+            document.getElementById('serial-console').innerHTML = '';
+        }
+
+        async function toggleAudioEngine() {
+            const btn = document.getElementById('btn-audio');
+            const dot = document.getElementById('audio-dot');
+
+            if (!state.audioEnabled) {
+                await Tone.start();
+                if (!state.synth) {
+                    state.synth = new Tone.PolySynth(Tone.Synth, {
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.01, decay: 0.2, sustain: 0.4, release: 0.4 }
+                    }).toDestination();
+                }
+                state.audioEnabled = true;
+                dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+                btn.querySelector('span:last-child').textContent = 'Browser Synth: ON';
+                showToast('Browser Synth enabled for MIDI Mode (M)', 'success');
+            } else {
+                state.audioEnabled = false;
+                dot.className = 'w-2 h-2 rounded-full bg-slate-500';
+                btn.querySelector('span:last-child').textContent = 'Browser Synth: OFF';
+            }
+        }
+
+        function triggerBrowserSynth(action, midiNote, velocity) {
+            if (!state.audioEnabled || !state.synth) return;
+            const freq = Tone.Frequency(midiNote, 'midi').toFrequency();
+            if (action === 'on') {
+                state.synth.triggerAttack(freq, undefined, velocity / 127);
+            } else {
+                state.synth.triggerRelease(freq);
+            }
+        }
+
+        function toggleSimulator() {
+            if (state.isSimulating) {
+                stopSimulator();
+            } else {
+                if (state.isConnected) disconnectSerial();
+                startSimulator();
+            }
+        }
+
+        function startSimulator() {
+            state.isSimulating = true;
+            document.getElementById('sim-label').textContent = 'Stop Simulator';
+            updateConnectionUI(true);
+            simulateFirmwareResponse('C 1');
+            simulateFirmwareResponse('B');
+            showToast('STM32 Simulator active. Click "Stream: OFF" to start data.', 'info');
+        }
+
+        function stopSimulator() {
+            state.isSimulating = false;
+            state.isStreaming = false;
+            clearInterval(state.simTimer);
+            document.getElementById('sim-label').textContent = 'Simulate STM32';
+            updateConnectionUI(false);
+        }
+
+        function simulateFirmwareResponse(cmd) {
+            const parts = cmd.split(/\s+/);
+            const c = parts[0];
+            if (c === 'C') {
+                parseIncomingLine(parts[1] === '1' ? 'ACK C 1 STM32_SIM 115200 v1.0' : 'ACK C 0');
+            } else if (c === 'B') {
+                parseIncomingLine('ACK B DigitalIO 22 | AnalogIn 8 | RXTX 2 0 1');
+            } else if (c === 'S') {
+                const on = parts[1] === '1';
+                parseIncomingLine(`ACK S ${on ? 1 : 0}`);
+                clearInterval(state.simTimer);
+                if (on) {
+                    let step = 0;
+                    state.simTimer = setInterval(() => {
+                        step++;
+                        const activeIdx = step % state.signalCount;
+                        const peakVal = Math.floor(200 + Math.random() * 650);
+
+                        if (state.outMode === 'G') {
+                            const vals = Array.from({ length: state.signalCount }, (_, i) => i === activeIdx ? peakVal : Math.floor(Math.random() * 25));
+                            parseIncomingLine(`G 0 ${vals.join(' ')}`);
+                        } else if (state.outMode === 'I') {
+                            parseIncomingLine(`I 0 ${activeIdx} ${peakVal}`);
+                            setTimeout(() => parseIncomingLine(`I 0 ${activeIdx} 0`), 180);
+                        } else if (state.outMode === 'E') {
+                            parseIncomingLine(`E 0 ${activeIdx} TRIGGER ${peakVal}`);
+                            setTimeout(() => parseIncomingLine(`E 0 ${activeIdx} RELEASE 0`), 220);
+                        } else if (state.outMode === 'M') {
+                            const s = state.sensors[activeIdx];
+                            const ch = s.midiChannel - 1;
+                            parseIncomingLine(`M 0 ${activeIdx} MIDI ${ch} PITCH_BEND 0`);
+                            parseIncomingLine(`M 0 ${activeIdx} MIDI ${ch} NOTE_ON ${s.baseNote} 96`);
+                            setTimeout(() => parseIncomingLine(`M 0 ${activeIdx} MIDI ${ch} NOTE_OFF ${s.baseNote} 0`), 240);
+                        }
+                    }, 350);
+                }
+            } else if (c === 'M') {
+                parseIncomingLine(`ACK M OutMode ${parts[1]}`);
+            } else if (c === 'T') {
+                parseIncomingLine(`ACK T 0 Interval ${parts[1]}`);
+            } else if (c === 'I' && parts[1] === 'S') {
+                parseIncomingLine(`ACK I S ${parts[2]} Chan ${parts[3]} Note ${parts[4]} Thresh ${parts[5]}`);
+            } else if (c === 'R') {
+                parseIncomingLine(parts[1] === '1' ? 'ACK R 1 REC_START' : 'ACK R 0 REC_STOP Notes 8');
+            } else if (c === 'P') {
+                if (parts[1] === '0' || parts[1] === '1') {
+                    parseIncomingLine(`ACK P PLAY ${parts[1]}`);
+                } else {
+                    parseIncomingLine(`ACK P ${parts[1]} OutMode ${parts[2]}`);
+                }
+            } else if (c === 'F') {
+                parseIncomingLine(`ACK F ${parts[1]} ${parts[2]}`);
+            } else if (c === 'H') {
+                parseIncomingLine('--- HELP / PROTOCOL REFERENCE (SIMULATED) ---');
+            }
+        }
+    </script>
+</body>
+</html>
