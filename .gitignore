@@ -1,0 +1,19 @@
+# PlatformIO build & cache
+.pio/
+.vscode/.browse.VC.db*
+.vscode/ipch/
+
+# Arduino / compiler artifacts
+build/
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+
+# OS & temporary files
+Thumbs.db
+.DS_Store
+*.tmp
+*.bak
