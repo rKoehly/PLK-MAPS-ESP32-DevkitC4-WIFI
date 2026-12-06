@@ -13,12 +13,80 @@ bool isLooperRecording = false;
 bool isLooperPlaying = false;
 unsigned long looperStartTime = 0;
 
+// --- ÉTAT DE LECTURE LOOPER (PORTÉE MODULE) ---
+static unsigned long looperPlayStart = 0;
+static bool wasPlaying = false;
+static byte nextOnIdx = 0;
+static bool noteOnSent[MAX_RECORDED_NOTES] = {false};
+static bool noteOffSent[MAX_RECORDED_NOTES] = {false};
+
 bool isConnected = false;
 bool isStreamingActive = false;
 unsigned long lastReportTime = 0;
 unsigned long lastHeartbeatTime = 0;
 
 float TEMPS_PAR_CAPTEUR_US = 200.0;
+
+static void flushLooperActiveNoteOffs()
+{
+    for (byte k = 0; k < recordedNotesCount; k++)
+    {
+        if (noteOnSent[k] && !noteOffSent[k])
+        {
+            StepNote sn = sequenceBuffer[k];
+            byte ch = (sn.channel > 0) ? (sn.channel - 1) : 0;
+
+            Serial.print(F("M 0 0 MIDI "));
+            Serial.print(ch);
+            Serial.print(F(" NOTE_OFF "));
+            Serial.print(sn.note);
+            Serial.println(F(" 0"));
+
+            noteOffSent[k] = true;
+        }
+    }
+}
+
+static void resetLooperPlaybackState()
+{
+    looperPlayStart = millis();
+    nextOnIdx = 0;
+    for (byte k = 0; k < MAX_RECORDED_NOTES; k++)
+    {
+        noteOnSent[k] = false;
+        noteOffSent[k] = false;
+    }
+}
+
+static void triggerPanicAllOff()
+{
+    isLooperPlaying = false;
+    isLooperRecording = false;
+    flushLooperActiveNoteOffs();
+    wasPlaying = false;
+    nextOnIdx = 0;
+
+    for (uint16_t i = 0; i < MAX_SIGNALS; i++)
+    {
+        if (dynamicStates[i].isTriggered)
+        {
+            byte midiNote = sensorCustomConfigs[i].baseNote;
+            byte midiChan = (sensorCustomConfigs[i].midiChannel > 0) ? (sensorCustomConfigs[i].midiChannel - 1) : 0;
+
+            Serial.print(F("M 0 "));
+            Serial.print(i);
+            Serial.print(F(" MIDI "));
+            Serial.print(midiChan);
+            Serial.print(F(" NOTE_OFF "));
+            Serial.print(midiNote);
+            Serial.println(F(" 0"));
+
+            dynamicStates[i].isTriggered = false;
+        }
+    }
+
+    Serial.println(F("ACK X PANIC"));
+}
 
 void skipSpaces()
 {
@@ -56,8 +124,20 @@ void handleSerialCommands()
         Serial.println(F("I S <id> <chan> <note> <thresh> -- Config individuelle capteur"));
         Serial.println(F("R <0|1>                  -- Rec Looper Off/On"));
         Serial.println(F("P <0|1>                  -- Play Looper Off/On"));
+        Serial.println(F("X                        -- Panic (Stop Looper & Note Off)"));
         Serial.println(F("-----------------------------------"));
         
+        while (Serial.available() > 0 && (Serial.peek() == '\r' || Serial.peek() == '\n'))
+        {
+            Serial.read();
+        }
+        break;
+    }
+
+    case 'X':
+    {
+        Serial.read();
+        triggerPanicAllOff();
         while (Serial.available() > 0 && (Serial.peek() == '\r' || Serial.peek() == '\n'))
         {
             Serial.read();
@@ -168,24 +248,6 @@ void handleSerialCommands()
     case 'P':
     {
         Serial.read();
-        skipSpaces();
-        
-        // Distinction entre 'P' du Looper (ex: P 1) et 'P' de Config DSP
-        if (isDigit(Serial.peek()))
-        {
-            int state = Serial.parseInt();
-            isLooperPlaying = (state == 1);
-            Serial.print(F("ACK P PLAY "));
-            Serial.println(isLooperPlaying ? 1 : 0);
-            
-            while (Serial.available() > 0 && (Serial.peek() == '\r' || Serial.peek() == '\n'))
-            {
-                Serial.read();
-            }
-            break;
-        }
-
-        // Sinon traitement habituel du bloc P (DSP / Event / Mapping)
         String line = Serial.readStringUntil('\n');
         line.trim();
 
@@ -196,16 +258,16 @@ void handleSerialCommands()
                 if (line[i] == '!') line[i] = ' ';
             }
 
-            String tokens[20];
+            String tokens[24];
             int tokenCount = 0;
-            int idx = 0;
+            size_t idx = 0;
 
-            while (idx < line.length() && tokenCount < 20)
+            while (idx < line.length() && tokenCount < 24)
             {
                 while (idx < line.length() && isSpace(line[idx])) idx++;
                 if (idx >= line.length()) break;
 
-                int nextSpace = idx;
+                size_t nextSpace = idx;
                 while (nextSpace < line.length() && !isSpace(line[nextSpace])) nextSpace++;
 
                 String token = line.substring(idx, nextSpace);
@@ -215,12 +277,26 @@ void handleSerialCommands()
                 idx = nextSpace;
             }
 
-            if (tokenCount >= 2)
+            // Commande courte du Looper : "P 0" ou "P 1" (un seul jeton 0 ou 1)
+            if (tokenCount == 1 && (tokens[0] == "0" || tokens[0] == "1"))
+            {
+                isLooperPlaying = (tokens[0].toInt() == 1);
+                if (!isLooperPlaying)
+                {
+                    flushLooperActiveNoteOffs();
+                    wasPlaying = false;
+                    nextOnIdx = 0;
+                }
+                Serial.print(F("ACK P PLAY "));
+                Serial.println(isLooperPlaying ? 1 : 0);
+            }
+            // Sinon configuration complète : "P <gId> <OutMode> ..."
+            else if (tokenCount >= 2)
             {
                 int gId = tokens[0].toInt();
                 char targetMode = tokens[1][0];
 
-                if (gId < MAX_GROUPS)
+                if (gId >= 0 && gId < MAX_GROUPS)
                 {
                     groupConfigs[gId].outMode = targetMode;
 
@@ -231,31 +307,27 @@ void handleSerialCommands()
                         if (tokenCount > 4 + i) groupConfigs[gId].DSP_params[i] = tokens[4 + i].toInt();
                     }
 
-                    if ((targetMode == 'E' || targetMode == 'M') && tokenCount > 8)
+                    if (tokenCount > 8) groupConfigs[gId].EventType = tokens[8][0];
+                    if (tokenCount > 9) groupConfigs[gId].EventSubType = tokens[9][0];
+                    for (int i = 0; i < 4; i++)
                     {
-                        groupConfigs[gId].EventType = tokens[8][0];
-                        if (tokenCount > 9) groupConfigs[gId].EventSubType = tokens[9][0];
-                        for (int i = 0; i < 4; i++)
-                        {
-                            if (tokenCount > 10 + i) groupConfigs[gId].Event_params[i] = tokens[10 + i].toInt();
-                        }
+                        if (tokenCount > 10 + i) groupConfigs[gId].Event_params[i] = tokens[10 + i].toInt();
                     }
 
-                    if (targetMode == 'M' && tokenCount > 14)
+                    if (tokenCount > 14) groupConfigs[gId].MappingCat = tokens[14][0];
+                    if (tokenCount > 15) groupConfigs[gId].MappingType = tokens[15][0];
+                    if (tokenCount > 16) groupConfigs[gId].MappingSubType = tokens[16][0];
+                    for (int i = 0; i < 4; i++)
                     {
-                        groupConfigs[gId].MappingCat = tokens[14][0];
-                        if (tokenCount > 15) groupConfigs[gId].MappingType = tokens[15][0];
-                        if (tokenCount > 16) groupConfigs[gId].MappingSubType = tokens[16][0];
-                        for (int i = 0; i < 4; i++)
-                        {
-                            if (tokenCount > 17 + i) groupConfigs[gId].Mapping_params[i] = tokens[17 + i].toInt();
-                        }
+                        if (tokenCount > 17 + i) groupConfigs[gId].Mapping_params[i] = tokens[17 + i].toInt();
                     }
 
                     Serial.print(F("ACK P "));
                     Serial.print(gId);
                     Serial.print(F(" OutMode "));
-                    Serial.println(groupConfigs[gId].outMode);
+                    Serial.print(groupConfigs[gId].outMode);
+                    Serial.print(F(" SustThresh "));
+                    Serial.println(groupConfigs[gId].Event_params[3]);
                 }
             }
         }
@@ -288,14 +360,21 @@ void handleSerialCommands()
             Serial.write(' ');
             Serial.print(hardwareConfig.AcquisitionMode);
             Serial.write(' ');
-            Serial.print(hardwareConfig.readNb);
-            Serial.write(' ');
-            Serial.print(hardwareConfig.feedNb);
+            Serial.print(hardwareConfig.sigReadType);
             Serial.write(' ');
             Serial.print(defBits);
             Serial.write(' ');
-            Serial.println(groupConfigs[0].reportInterval);
-            
+            Serial.print(groupConfigs[0].Event_params[3]);
+            Serial.write(' ');
+            Serial.print(groupConfigs[0].reportInterval);
+            Serial.write(' ');
+            Serial.print(hardwareConfig.readNb);
+            for (uint8_t i = 0; i < hardwareConfig.readNb; i++)
+            {
+                Serial.write(' ');
+                Serial.print(hardwareConfig.readPins[i]);
+            }
+            Serial.println();
         }
         else
         {
@@ -308,7 +387,7 @@ void handleSerialCommands()
     {
         Serial.read();
         int gId = Serial.parseInt();
-        if (gId >= MAX_GROUPS) break;
+        if (gId < 0 || gId >= MAX_GROUPS) break;
 
         String line = Serial.readStringUntil('\n');
         line.trim();
@@ -456,6 +535,74 @@ void readAndProcessSignals()
 
     unsigned long currentTime = millis();
 
+    // --- LECTURE LOOPER STATIQUE (QUAND P 1 EST ACTIF) ---
+    if (isLooperPlaying)
+    {
+        if (!wasPlaying)
+        {
+            resetLooperPlaybackState();
+            wasPlaying = true;
+        }
+
+        if (recordedNotesCount > 0)
+        {
+            unsigned long elapsed = currentTime - looperPlayStart;
+            const unsigned long defaultGateMs = 200;
+            unsigned long totalDur = sequenceBuffer[recordedNotesCount - 1].stepTime + defaultGateMs + 200;
+            if (totalDur < 600) totalDur = 600;
+
+            if (elapsed >= totalDur)
+            {
+                flushLooperActiveNoteOffs();
+                resetLooperPlaybackState();
+                elapsed = 0;
+            }
+
+            while (nextOnIdx < recordedNotesCount && elapsed >= sequenceBuffer[nextOnIdx].stepTime)
+            {
+                StepNote sn = sequenceBuffer[nextOnIdx];
+                byte ch = (sn.channel > 0) ? (sn.channel - 1) : 0;
+
+                Serial.print(F("M 0 0 MIDI "));
+                Serial.print(ch);
+                Serial.print(F(" NOTE_ON "));
+                Serial.print(sn.note);
+                Serial.write(' ');
+                Serial.println(sn.velocity);
+
+                noteOnSent[nextOnIdx] = true;
+                nextOnIdx++;
+            }
+
+            for (byte k = 0; k < recordedNotesCount; k++)
+            {
+                if (noteOnSent[k] && !noteOffSent[k])
+                {
+                    unsigned long offTime = (unsigned long)sequenceBuffer[k].stepTime + defaultGateMs;
+                    if (elapsed >= offTime)
+                    {
+                        StepNote sn = sequenceBuffer[k];
+                        byte ch = (sn.channel > 0) ? (sn.channel - 1) : 0;
+
+                        Serial.print(F("M 0 0 MIDI "));
+                        Serial.print(ch);
+                        Serial.print(F(" NOTE_OFF "));
+                        Serial.print(sn.note);
+                        Serial.println(F(" 0"));
+
+                        noteOffSent[k] = true;
+                    }
+                }
+            }
+        }
+    }
+    else if (wasPlaying)
+    {
+        flushLooperActiveNoteOffs();
+        wasPlaying = false;
+        nextOnIdx = 0;
+    }
+
     if (!isStreamingActive)
         return;
 
@@ -527,7 +674,7 @@ void readAndProcessSignals()
         uint16_t outputMax = (1 << outBits) - 1;
 
         // --- TRAITEMENT DSP STANDARD ---
-      // Sur ESP32, l'ADC natif est sur 12 bits (0 - 4095) contre 10 bits (0 - 1023) sur Arduino AVR
+        // Sur ESP32, l'ADC natif est sur 12 bits (0 - 4095) contre 10 bits (0 - 1023) sur Arduino AVR
         #if defined(ESP32)
             const uint32_t ADC_MAX_VAL = 4095UL;
         #else
@@ -640,7 +787,7 @@ void readAndProcessSignals()
                 {
                     if (sustainThresh > 0 && currentVals[i] > sustainThresh)
                     {
-                        int bendValue = map(currentVals[i], sustainThresh, 1023, 0, 512);
+                        int bendValue = map(currentVals[i], sustainThresh, outputMax, 0, 512);
                         bendValue = constrain(bendValue, 0, 511);
 
                         if (mode == 'M')
@@ -690,55 +837,6 @@ void readAndProcessSignals()
             dynamicStates[i].lastVal = currentVals[i];
         }
     }
-
-    // --- LECTURE LOOPER STATIQUE (QUAND P 1 EST ACTIF) ---
-    static unsigned long looperPlayStart = 0;
-    static bool wasPlaying = false;
-    static byte nextPlayIdx = 0;
-
-    if (isLooperPlaying)
-    {
-        if (!wasPlaying)
-        {
-            looperPlayStart = millis();
-            nextPlayIdx = 0;
-            wasPlaying = true;
-        }
-
-        if (recordedNotesCount > 0)
-        {
-            unsigned long elapsed = millis() - looperPlayStart;
-            unsigned long totalDur = sequenceBuffer[recordedNotesCount - 1].stepTime + 400;
-            if (totalDur < 500) totalDur = 500;
-
-            if (elapsed >= totalDur)
-            {
-                looperPlayStart = millis();
-                nextPlayIdx = 0;
-                elapsed = 0;
-            }
-
-            while (nextPlayIdx < recordedNotesCount && elapsed >= sequenceBuffer[nextPlayIdx].stepTime)
-            {
-                StepNote sn = sequenceBuffer[nextPlayIdx];
-                byte ch = (sn.channel > 0) ? (sn.channel - 1) : 0;
-
-                Serial.print(F("M 0 0 MIDI "));
-                Serial.print(ch);
-                Serial.print(F(" NOTE_ON "));
-                Serial.print(sn.note);
-                Serial.write(' ');
-                Serial.println(sn.velocity);
-
-                nextPlayIdx++;
-            }
-        }
-    }
-    else
-    {
-        wasPlaying = false;
-        nextPlayIdx = 0;
-    }
 }
 
 void setupDefaultFirmware()
@@ -754,11 +852,8 @@ void setupDefaultFirmware()
     hardwareConfig.readPins[1] = 35;
     hardwareConfig.readPins[2] = 32;
     hardwareConfig.readPins[3] = 33;
-    //for (uint8_t i = 0; i < hardwareConfig.readNb; i++) hardwareConfig.readPins[i] = i;
-      //  for (uint8_t i = 0; i < hardwareConfig.feedNb; i++) hardwareConfig.feedPins[i] = i + 2;
    
     hardwareConfig.sigReadNb = hardwareConfig.readNb;
-       // hardwareConfig.sigReadNb = hardwareConfig.readNb * hardwareConfig.feedNb;
 
     // Initialisation des configurations individuelles par capteur
     for (uint16_t i = 0; i < MAX_SIGNALS; i++)
@@ -777,7 +872,7 @@ void setupDefaultFirmware()
         groupConfigs[g].DSPSubType = 'F';  
         groupConfigs[g].DSP_params[0] = 80;  
         groupConfigs[g].DSP_params[1] = 75;  
-        groupConfigs[g].DSP_params[2] = 12;  
+        groupConfigs[g].DSP_params[2] = 10;  
         groupConfigs[g].DSP_params[3] = 0;   
 
         groupConfigs[g].EventType = 'T';  

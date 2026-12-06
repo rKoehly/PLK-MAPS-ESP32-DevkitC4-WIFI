@@ -9,8 +9,10 @@ void setup() {
     Serial.begin(115200);
     
     // Configure ESP32 ADC to full 12-bit (0-4095) and full 0V - 3.3V range
-    analogReadResolution(12);
-    analogSetAttenuation(ADC_11db);
+    #if defined(ARDUINO_ARCH_ESP32)
+        analogReadResolution(12);
+        analogSetAttenuation(ADC_11db);
+    #endif
 
     // Non-blocking wait (up to 2 seconds)
     unsigned long startWait = millis();

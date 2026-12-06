@@ -8,8 +8,8 @@
         {
             "name": "PlatformIO",
             "includePath": [
-                "C:/Users/rodol/OneDrive/Documents/- NEW DOC DELL 2026/PlatformIO/Projects/PLK-MAPS-STM32-WIFI-v26_11/include",
-                "C:/Users/rodol/OneDrive/Documents/- NEW DOC DELL 2026/PlatformIO/Projects/PLK-MAPS-STM32-WIFI-v26_11/src",
+                "C:/Users/rodol/OneDrive/Documents/- NEW DOC DELL 2026/PlatformIO/Projects/PLK-MAPS-ESP32-DevkitC4-WIFI-v26_11/include",
+                "C:/Users/rodol/OneDrive/Documents/- NEW DOC DELL 2026/PlatformIO/Projects/PLK-MAPS-ESP32-DevkitC4-WIFI-v26_11/src",
                 "C:/Users/rodol/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/newlib/platform_include",
                 "C:/Users/rodol/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/freertos/include",
                 "C:/Users/rodol/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/freertos/include/esp_additions/freertos",
@@ -244,8 +244,8 @@
             "browse": {
                 "limitSymbolsToIncludedHeaders": true,
                 "path": [
-                    "C:/Users/rodol/OneDrive/Documents/- NEW DOC DELL 2026/PlatformIO/Projects/PLK-MAPS-STM32-WIFI-v26_11/include",
-                    "C:/Users/rodol/OneDrive/Documents/- NEW DOC DELL 2026/PlatformIO/Projects/PLK-MAPS-STM32-WIFI-v26_11/src",
+                    "C:/Users/rodol/OneDrive/Documents/- NEW DOC DELL 2026/PlatformIO/Projects/PLK-MAPS-ESP32-DevkitC4-WIFI-v26_11/include",
+                    "C:/Users/rodol/OneDrive/Documents/- NEW DOC DELL 2026/PlatformIO/Projects/PLK-MAPS-ESP32-DevkitC4-WIFI-v26_11/src",
                     "C:/Users/rodol/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/newlib/platform_include",
                     "C:/Users/rodol/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/freertos/include",
                     "C:/Users/rodol/.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32/include/freertos/include/esp_additions/freertos",
@@ -481,6 +481,8 @@
             "defines": [
                 "PLATFORMIO=60200",
                 "ARDUINO_ESP32_DEV",
+                "FW_VERSION=\"1.1.0\"",
+                "BOARD_TAG=\"ESP32\"",
                 "HAVE_CONFIG_H",
                 "MBEDTLS_CONFIG_FILE=\"mbedtls/esp_config.h\"",
                 "UNITY_INCLUDE_CONFIG_H",

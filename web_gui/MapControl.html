@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MapControl — Test WebSocket</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 720px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      line-height: 1.5;
+    }
+    .barre {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 1rem;
+    }
+    input, button {
+      padding: 0.45rem 0.7rem;
+      font-size: 0.95rem;
+    }
+    input[type="text"] {
+      flex: 1;
+      min-width: 220px;
+    }
+    .statut {
+      font-weight: 600;
+      padding: 0.25rem 0.6rem;
+      border-radius: 4px;
+      background: #eee;
+    }
+    button.actif {
+      background: #1e7e34;
+      color: #fff;
+      border: 1px solid #1e7e34;
+    }
+    #journal {
+      background: #111;
+      color: #e6f4ea;
+      padding: 1rem;
+      border-radius: 6px;
+      height: 260px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.85rem;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <h1>MapControl — Pont WebSocket</h1>
+
+  <div class="barre">
+    <label for="urlWs">Adresse :</label>
+    <input id="urlWs" type="text" value="ws://localhost:8080" />
+    <button id="btnConnecter" type="button">Connecter</button>
+    <button id="btnDeconnecter" type="button">Déconnecter</button>
+    <span id="statut" class="statut">Déconnecté</span>
+  </div>
+
+  <div class="barre">
+    <button id="btnTestEvenement" type="button" disabled>
+      Envoyer événement de test (Note MIDI)
+    </button>
+    <button id="btnOptionCapteurs" type="button" aria-pressed="false">
+      Flux série / capteurs : OFF
+    </button>
+    <button id="btnEffacer" type="button">Effacer le journal</button>
+  </div>
+
+  <div id="journal"></div>
+
+  <script>
+    const inputUrl = document.getElementById("urlWs");
+    const btnConnecter = document.getElementById("btnConnecter");
+    const btnDeconnecter = document.getElementById("btnDeconnecter");
+    const btnTestEvenement = document.getElementById("btnTestEvenement");
+    const btnOptionCapteurs = document.getElementById("btnOptionCapteurs");
+    const btnEffacer = document.getElementById("btnEffacer");
+    const elStatut = document.getElementById("statut");
+    const elJournal = document.getElementById("journal");
+
+    let socket = null;
+    let reconnexionAuto = false;
+    let minuteurReconnexion = null;
+    let optionCapteursActive = false;
+
+    function ajouterLog(texte) {
+      const horodatage = new Date().toLocaleTimeString("fr-CA");
+      elJournal.textContent += `[${horodatage}] ${texte}\n`;
+      elJournal.scrollTop = elJournal.scrollHeight;
+    }
+
+    function mettreAJourEtat(texte, estConnecte) {
+      elStatut.textContent = texte;
+      btnTestEvenement.disabled = !estConnecte;
+    }
+
+    function mettreAJourBoutonCapteurs() {
+      btnOptionCapteurs.textContent = optionCapteursActive
+        ? "Flux série / capteurs : ON"
+        : "Flux série / capteurs : OFF";
+      btnOptionCapteurs.setAttribute("aria-pressed", String(optionCapteursActive));
+      btnOptionCapteurs.classList.toggle("actif", optionCapteursActive);
+    }
+
+    function basculerOptionCapteurs() {
+      optionCapteursActive = !optionCapteursActive;
+      mettreAJourBoutonCapteurs();
+      ajouterLog(
+        optionCapteursActive
+          ? "Option flux série / capteurs activée."
+          : "Option flux série / capteurs désactivée."
+      );
+
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(
+          JSON.stringify({
+            type: "sensor_option",
+            enabled: optionCapteursActive,
+            streaming: optionCapteursActive,
+            horodatage: Date.now()
+          })
+        );
+      }
+    }
+
+    function connecter() {
+      const url = inputUrl.value.trim();
+      if (!url) return;
+
+      reconnexionAuto = true;
+      clearTimeout(minuteurReconnexion);
+
+      if (socket && socket.readyState <= WebSocket.OPEN) {
+        socket.close();
+      }
+
+      mettreAJourEtat("Connexion...", false);
+      ajouterLog(`Tentative de connexion vers ${url}`);
+
+      socket = new WebSocket(url);
+
+      socket.addEventListener("open", () => {
+        mettreAJourEtat("Connecté", true);
+        ajouterLog("Connexion WebSocket établie.");
+      });
+
+      socket.addEventListener("message", (event) => {
+        if (!optionCapteursActive) return;
+        ajouterLog(`Reçu : ${event.data}`);
+      });
+
+      socket.addEventListener("close", () => {
+        mettreAJourEtat("Déconnecté", false);
+        ajouterLog("Connexion fermée.");
+        if (reconnexionAuto) {
+          minuteurReconnexion = setTimeout(connecter, 2000);
+        }
+      });
+
+      socket.addEventListener("error", () => {
+        ajouterLog("Erreur WebSocket (vérifiez que le serveur écoute sur ce port).");
+      });
+    }
+
+    function deconnecter() {
+      reconnexionAuto = false;
+      clearTimeout(minuteurReconnexion);
+      if (socket) {
+        socket.close();
+      }
+      mettreAJourEtat("Déconnecté", false);
+    }
+
+    function envoyerEvenementTest() {
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        ajouterLog("Impossible d'envoyer : socket non connectée.");
+        return;
+      }
+
+      const message = {
+        type: "sensor_event",
+        source: {
+          capteurId: "force_01",
+          mode: "thru_cellulosique",
+          valeurNormalisee: 0.78
+        },
+        midi: {
+          action: "note_on",
+          canal: 1,
+          note: 60,
+          velocite: 99
+        },
+        horodatage: Date.now()
+      };
+
+      const chargeUtile = JSON.stringify(message);
+      socket.send(chargeUtile);
+      ajouterLog(`Envoyé : ${chargeUtile}`);
+    }
+
+    btnConnecter.addEventListener("click", connecter);
+    btnDeconnecter.addEventListener("click", deconnecter);
+    btnTestEvenement.addEventListener("click", envoyerEvenementTest);
+    btnOptionCapteurs.addEventListener("click", basculerOptionCapteurs);
+    btnEffacer.addEventListener("click", () => {
+      elJournal.textContent = "";
+    });
+
+    mettreAJourBoutonCapteurs();
+  </script>
+</body>
+</html>
